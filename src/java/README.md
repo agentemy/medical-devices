@@ -1,89 +1,102 @@
-# КТ3: объектно-ориентированная реализация
+# Производство одноразовых медицинских шприцев
 
-Программа переносит операции Python-версии в классы и работает с тем же файлом
-`src/demo_data.json`. Требуется JDK 8 или новее и Gson 2.11.0. Для хранения данных
-используются JSON и коллекции в памяти, СУБД не нужна. Значения в примере условны.
+Версия КТ4 использует PostgreSQL для постоянного хранения. Сохранена прежняя реализация КТ3 с JSON (`medical.Main`); операции КТ4 доступны через `medical.DatabaseMain`.
 
-## Сборка и запуск
+## Требования
 
-Все команды ниже выполняются **из корня репозитория**. Скачайте
-[gson-2.11.0.jar](https://repo.maven.apache.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar)
-и поместите в папку `src/java/lib/`. Директории `lib` и `out` не включаются в Git.
-Проверьте `java -version` и `javac -version` (нужен именно JDK, не только JRE).
-Исходники совместимы с Java 8.
+- JDK 8 или новее (проверено: OpenJDK 21, компилятор Eclipse ECJ 3.37.0).
+- PostgreSQL 18 (проверено на 18.6).
+- Maven 3.8 или новее; зависимости Gson 2.11.0 и PostgreSQL JDBC 42.7.7 указаны в корневом `pom.xml`.
+- Все команды выполняются из **корня репозитория**. Кодировка файлов и консоли — UTF-8.
+
+## Создание базы и настройка подключения
+
+Создайте отдельную пустую базу `medical_devices` и пользователя с правом создавать в ней таблицы. Например, средствами PostgreSQL:
+
+```bash
+createdb -U postgres medical_devices
+psql -U postgres -d medical_devices -v ON_ERROR_STOP=1 -f db/schema.sql
+psql -U postgres -d medical_devices -v ON_ERROR_STOP=1 -f db/seed.sql
+```
+
+При использовании DBeaver подключитесь к пустой базе и выполните `db/schema.sql`, затем `db/seed.sql`. Скрипт структуры рассчитан на пустую базу, а `seed.sql` — на пустые таблицы. Для повторного прогона создайте новую тестовую базу: скрипты не удаляют существующие данные.
+
+Укажите параметры подключения через переменные окружения, подставив свои значения. Не помещайте пароль в файлы репозитория.
 
 Linux/macOS:
 
 ```bash
-mkdir -p src/java/lib src/java/out
-javac -encoding UTF-8 -cp src/java/lib/gson-2.11.0.jar -d src/java/out src/java/src/medical/*.java
-java -cp 'src/java/out:src/java/lib/gson-2.11.0.jar' medical.Main
-java -cp 'src/java/out:src/java/lib/gson-2.11.0.jar' medical.Main --scenario busy --save result.json
+export MEDICAL_DB_URL='jdbc:postgresql://localhost:5432/medical_devices'
+export MEDICAL_DB_USER='postgres'
+read -rs -p 'Пароль PostgreSQL: ' MEDICAL_DB_PASSWORD; echo
+export MEDICAL_DB_PASSWORD
 ```
 
-Windows (PowerShell):
+Windows PowerShell:
 
 ```powershell
-New-Item -ItemType Directory -Force src/java/lib, src/java/out
-$sources = Get-ChildItem src/java/src/medical/*.java | ForEach-Object { $_.FullName }
-javac -encoding UTF-8 -cp src/java/lib/gson-2.11.0.jar -d src/java/out $sources
-java -cp 'src/java/out;src/java/lib/gson-2.11.0.jar' medical.Main
-java -cp 'src/java/out;src/java/lib/gson-2.11.0.jar' medical.Main --scenario busy --save result.json
+$env:MEDICAL_DB_URL = 'jdbc:postgresql://localhost:5432/medical_devices'
+$env:MEDICAL_DB_USER = 'postgres'
+$env:MEDICAL_DB_PASSWORD = Read-Host 'Пароль PostgreSQL'
 ```
 
-Сценарии: `ready` (по умолчанию), `shortage`, `busy`, `quality_rejected`.
-Флаг `--data путь` задаёт другой JSON с такой же структурой, `--save путь`
-сохраняет изменённые данные отдельно. Исходный файл не изменяется. Путь к
-исходному файлу по умолчанию задан относительно корня репозитория.
+Если сервер настроен на локальный доступ без пароля, переменную `MEDICAL_DB_PASSWORD` можно задать пустой строкой. Значения по умолчанию для URL и пользователя — как в примере; переменная пароля должна быть задана явно.
 
-Для исходных данных в сценарии `ready` ожидается:
-
-```text
-Партия П-0002: 1000 изделий
-Полипропилен: нужно 2000, доступно 5000, дефицит 0 г
-Игла: нужно 1000, доступно 1500, дефицит 0 шт.
-Индивидуальная упаковка: нужно 1000, доступно 2000, дефицит 0 шт.
-Подобрано оборудование: [1, 2]
-Результат контроля: Соответствует
-Итоговый статус: Запущена
-```
-
-Для сравнения: `python src/main.py --scenario ready --save python-result.json`.
-Четыре стандартных сценария дают одинаковые строки вывода и равные по содержимому
-JSON-данные. Формат чисел внутри JSON может отличаться: `5000` и `5000.0`.
-
-## Проверки
-
-После основной сборки (Linux/macOS):
+## Сборка и запуск
 
 ```bash
-javac -encoding UTF-8 -cp 'src/java/out:src/java/lib/gson-2.11.0.jar' -d src/java/out src/java/test/medical/*.java
-java -cp 'src/java/out:src/java/lib/gson-2.11.0.jar' medical.ProductionServiceTest
+mvn -q compile
 ```
 
-В PowerShell для компиляции теста используйте:
+Запуск выполняет одну операцию, сохраняет результат и завершает процесс. Пример для только что загруженных демонстрационных данных; каждую команду выполняйте из корня проекта:
 
-```powershell
-$tests = Get-ChildItem src/java/test/medical/*.java | ForEach-Object { $_.FullName }
-javac -encoding UTF-8 -cp 'src/java/out;src/java/lib/gson-2.11.0.jar' -d src/java/out $tests
-java -cp 'src/java/out;src/java/lib/gson-2.11.0.jar' medical.ProductionServiceTest
+```bash
+mvn -q exec:java -Dexec.mainClass=medical.DatabaseMain -Dexec.args="--op register --product 1 --quantity 1000 --date 2026-11-03 --employee 1"
+mvn -q exec:java -Dexec.mainClass=medical.DatabaseMain -Dexec.args="--op materials --batch 2"
+mvn -q exec:java -Dexec.mainClass=medical.DatabaseMain -Dexec.args="--op equipment --batch 2 --types Литьё,Сборка"
+mvn -q exec:java -Dexec.mainClass=medical.DatabaseMain -Dexec.args="--op assign --batch 2 --equipment 1,2"
+mvn -q exec:java -Dexec.mainClass=medical.DatabaseMain -Dexec.args="--op protocol --batch 2 --employee 3 --at 2026-11-03T09:30:00 --result Соответствует"
+mvn -q exec:java -Dexec.mainClass=medical.DatabaseMain -Dexec.args="--op launch --batch 2 --at 2026-11-03T10:00:00"
+mvn -q exec:java -Dexec.mainClass=medical.DatabaseMain -Dexec.args="--op show --batch 2"
 ```
-Проверяется дефицит и отсутствие материала, подбор повторяющегося типа,
-проверка назначения, запрет запуска при последнем отрицательном протоколе
-и освобождение оборудования при переносе.
 
-## Структура и границы
+Ожидаемый результат последней команды: партия `П-0002`, 1000 изделий, статус `Запущена`. При расчёте для полипропилена требуется 2000 г, доступно 5000 г; подбирается оборудование `[1, 2]`. После завершения и повторного запуска программы состояние сохраняется в БД. Номера ID в примере относятся к первоначальному `seed.sql`.
 
-Девять классов данных соответствуют девяти сущностям ER-модели. `ProductionService`
-реализует регистрацию, расчёт, проверку остатков, подбор и назначение оборудования,
-запись протокола, переноса и запуска. Вспомогательные `Requirement`, `MaterialCheck`
-и `EquipmentSelection` содержат результаты расчётов. `ReadinessRule` задаёт общий
-контракт проверок, `LaunchRule` содержит общую проверку и выдачу ошибки, а
-`MaterialsRule` и `EquipmentRule` реализуют разные проверки готовности к запуску.
-Доступность материала проверяется линейным поиском для каждой потребности, как
-в Python; подбор оборудования использует те же правила и порядок выбора.
+Перенос партии с датой позже плановой:
 
-В отличие от функций Python, возвращающих копию данных, методы Java изменяют
-объекты в памяти. Повторный запуск программы заново загружает исходный JSON.
-Материалы не резервируются и не списываются; подбор оборудования не учитывает
-временные интервалы и конкурентное изменение данных, как и версия КТ2.
+```bash
+mvn -q exec:java -Dexec.mainClass=medical.DatabaseMain -Dexec.args="--op delay --batch 2 --employee 3 --at 2026-11-03T10:00:00 --reason Нехватка --new-date 2026-11-04"
+```
+
+Перенос уже запущенной партии запрещён. При `--op protocol` допустимы результаты `Соответствует` и `Не соответствует`; значения с пробелами при передаче через `exec.args` заключайте во внутренние кавычки. Для проверки таблиц выполните `db/queries.sql`, например `psql -U postgres -d medical_devices -f db/queries.sql`.
+
+### Поведение КТ3 с JSON
+
+```bash
+mvn -q exec:java -Dexec.mainClass=medical.Main -Dexec.args="--scenario ready"
+```
+
+Сценарии `ready`, `shortage`, `busy`, `quality_rejected` используют `src/demo_data.json`. Запись через `--save` требует отдельного пути, чтобы не перезаписать входной файл.
+
+## Тестирование
+
+Компиляция и запуск проверок КТ3:
+
+```bash
+mvn -q test-compile
+mvn -q exec:java -Dexec.mainClass=medical.ProductionServiceTest -Dexec.classpathScope=test
+```
+
+Интеграционные тесты создают в настроенной БД отдельную схему `kt4_test_<id>`, загружают туда `schema.sql` и `seed.sql` и удаляют схему после окончания. Пользователю БД нужны права `CREATE` для базы. Существующие таблицы в других схемах тесты не изменяют.
+
+```bash
+mvn -q exec:java -Dexec.mainClass=medical.PostgresIntegrationTest -Dexec.classpathScope=test
+```
+
+Ожидается строка `PASS: схема и данные, границы, оба алгоритма, ошибки, контроль, запуск, перенос и откат транзакции`. Описание входов и результатов — в `tests/test_cases.md`.
+
+## Устройство и ограничения
+
+`medical.DatabaseMain` обрабатывает аргументы, `medical.service.ProductionService` выполняет бизнес-правила КТ3, `medical.db.JdbcProductionStore` читает записи через JDBC и сохраняет изменения. Ввод не включается в SQL как текст: изменяющие запросы параметризованы. Операция работает в транзакции; при ошибке выполняется откат. Для сохранения поведения КТ3 на время операции таблицы блокируются, а справочники и партии загружаются в память. Это простой учебный вариант, подходящий для небольшого объёма данных, но не для высокой параллельной нагрузки. Неизменные справочники не записываются обратно. Материалы не резервируются и не списываются, как и в КТ3.
+
+Физическая модель — `models/er_physical.drawio` и `models/er_physical.png`; SQL является источником истины для `CHECK`, индексов и правил удаления. `batch_equipment` и `specification` разрешают связи M:N; связанные с партиями назначения удаляются каскадно, история контроля и переносов защищена `RESTRICT`.
