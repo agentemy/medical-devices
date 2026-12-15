@@ -1,44 +1,99 @@
 package medical;
+
 import com.google.gson.Gson;
 import medical.model.Batch;
-import medical.service.*;
+import medical.service.EquipmentSelection;
+import medical.service.MaterialCheck;
+import medical.service.ProductionData;
+import medical.service.ProductionService;
+import medical.service.Requirement;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
-/** Запускается из корня репозитория без тестового фреймворка. */
-public final class ProductionServiceTest {
-    private static void check(boolean value, String message) { if (!value) throw new AssertionError(message); }
-    private static void fails(Runnable operation) {
-        try { operation.run(); throw new AssertionError("Ожидалась ошибка"); }
-        catch (IllegalArgumentException expected) { /* ожидаемая проверка */ }
+import static org.junit.jupiter.api.Assertions.*;
+
+class ProductionServiceTest {
+    private ProductionService service;
+    private Batch batch;
+
+    @BeforeEach
+    void loadDemoData() throws IOException {
+        try (Reader reader = Files.newBufferedReader(Paths.get("src/demo_data.json"), StandardCharsets.UTF_8)) {
+            service = new ProductionService(new Gson().fromJson(reader, ProductionData.class));
+        }
+        batch = service.registerBatch(1, 1000, "2026-11-03", 1);
     }
-    public static void main(String[] args) throws Exception {
-        ProductionData data;
-        try (Reader reader = Files.newBufferedReader(Paths.get("src/demo_data.json"), StandardCharsets.UTF_8)) { data = new Gson().fromJson(reader, ProductionData.class); }
-        ProductionService service = new ProductionService(data);
-        Batch batch = service.registerBatch(1, 1000, "2026-11-03", 1);
-        check(service.calculateRequirements(batch).size() == 3, "Спецификация");
-        check(service.checkMaterials(service.calculateRequirements(batch)).isReady(), "Материалы");
-        MaterialCheck absent = service.checkMaterials(Arrays.asList(new Requirement(999, 10)));
-        check(!absent.isReady() && absent.getItems().get(0).getDeficit() == 10, "Неизвестный материал");
-        fails(() -> service.checkMaterials(Collections.<Requirement>emptyList()));
-        EquipmentSelection repeated = service.selectEquipment(Arrays.asList("Литьё", "Литьё"), batch.getId());
-        check(!repeated.isReady() && repeated.getSelected().size() == 1, "Повторный тип оборудования");
-        fails(() -> service.assignEquipment(batch.getId(), Arrays.asList(1, 1)));
-        check(service.assignmentsFor(batch.getId()).isEmpty(), "Некорректное назначение изменило данные");
+
+    @Test
+    void calculatesMaterialRequirementsFromSpecification() {
+        List<Requirement> requirements = service.calculateRequirements(batch);
+
+        assertEquals(3, requirements.size());
+        assertEquals(2000.0, requirements.get(0).getAmount());
+        assertEquals(1000.0, requirements.get(1).getAmount());
+        assertEquals(1000.0, requirements.get(2).getAmount());
+    }
+
+    @Test
+    void acceptsSufficientMaterialStock() {
+        assertTrue(service.checkMaterials(service.calculateRequirements(batch)).isReady());
+    }
+
+    @Test
+    void reportsFullDeficitForUnknownMaterial() {
+        MaterialCheck result = service.checkMaterials(Collections.singletonList(new Requirement(999, 10)));
+
+        assertFalse(result.isReady());
+        assertEquals(10.0, result.getItems().get(0).getDeficit());
+    }
+
+    @Test
+    void rejectsEmptyRequirements() {
+        assertThrows(IllegalArgumentException.class, () -> service.checkMaterials(Collections.emptyList()));
+    }
+
+    @Test
+    void selectsEquipmentOnlyOnceForRepeatedType() {
+        EquipmentSelection result = service.selectEquipment(Arrays.asList("Литьё", "Литьё"), batch.getId());
+
+        assertFalse(result.isReady());
+        assertEquals(Collections.singletonList(1), result.getSelected());
+    }
+
+    @Test
+    void rejectsDuplicateEquipmentAssignmentWithoutChanges() {
+        assertThrows(IllegalArgumentException.class,
+                () -> service.assignEquipment(batch.getId(), Arrays.asList(1, 1)));
+        assertTrue(service.assignmentsFor(batch.getId()).isEmpty());
+    }
+
+    @Test
+    void rejectsLaunchWhenLastProtocolAtSameTimeIsNegative() {
         service.assignEquipment(batch.getId(), Arrays.asList(1, 2));
         service.addControlProtocol(batch.getId(), 3, "2026-11-03T09:30:00", "Соответствует", "");
         service.addControlProtocol(batch.getId(), 3, "2026-11-03T09:30", "Не соответствует", "");
-        fails(() -> service.recordBatchLaunch(batch.getId(), "2026-11-03T10:00:00"));
-        check(batch.getStatus().equals("Подготовка"), "Запуск после отрицательного протокола");
-        service.recordDelay(batch.getId(), 3, "2026-11-03T10:00:00", "Причина", "2026-11-04");
-        check(service.assignmentsFor(batch.getId()).isEmpty(), "Оборудование не освобождено при переносе");
-        check(batch.getStatus().equals("Перенесена"), "Статус переноса");
-        System.out.println("Проверки пройдены");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.recordBatchLaunch(batch.getId(), "2026-11-03T10:00:00"));
+        assertEquals("Подготовка", batch.getStatus());
+    }
+
+    @Test
+    void releasesAssignedEquipmentWhenBatchIsDelayed() {
+        service.assignEquipment(batch.getId(), Arrays.asList(1, 2));
+
+        service.recordDelay(batch.getId(), 3, "2026-11-03T10:00:00", "Контроль не пройден", "2026-11-04");
+
+        assertTrue(service.assignmentsFor(batch.getId()).isEmpty());
+        assertEquals("Перенесена", batch.getStatus());
     }
 }

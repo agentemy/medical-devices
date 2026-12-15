@@ -6,7 +6,7 @@
 
 - JDK 8 или новее (проверено: OpenJDK 21, компилятор Eclipse ECJ 3.37.0).
 - PostgreSQL 18 (проверено на 18.6).
-- Maven 3.8 или новее; зависимости Gson 2.11.0 и PostgreSQL JDBC 42.7.7 указаны в корневом `pom.xml`.
+- Maven 3.8 или новее. В корневом `pom.xml` указаны Gson 2.11.0, PostgreSQL JDBC 42.7.7, JUnit Jupiter 5.11.4 и Maven Surefire 3.5.6.
 - Все команды выполняются из **корня репозитория**. Кодировка файлов и консоли — UTF-8.
 
 ## Создание базы и настройка подключения
@@ -80,20 +80,19 @@ mvn -q exec:java -Dexec.mainClass=medical.Main -Dexec.args="--scenario ready"
 
 ## Тестирование
 
-Компиляция и запуск проверок КТ3:
+Модульные тесты [ProductionServiceTest](test/medical/ProductionServiceTest.java) заново загружают `src/demo_data.json` перед каждым сценарием. Запуск без PostgreSQL:
 
 ```bash
-mvn -q test-compile
-mvn -q exec:java -Dexec.mainClass=medical.ProductionServiceTest -Dexec.classpathScope=test
+mvn -Dtest=ProductionServiceTest test
 ```
 
-Интеграционные тесты создают в настроенной БД отдельную схему `kt4_test_<id>`, загружают туда `schema.sql` и `seed.sql` и удаляют схему после окончания. Пользователю БД нужны права `CREATE` для базы. Существующие таблицы в других схемах тесты не изменяют.
+Для полного прогона задайте `MEDICAL_DB_URL`, `MEDICAL_DB_USER` и `MEDICAL_DB_PASSWORD` по инструкции выше. Пользователю нужны права `CREATE` в указанной базе. Тесты [PostgresIntegrationTest](test/medical/PostgresIntegrationTest.java) перед каждым сценарием создают отдельную схему `kt4_test_<id>`, загружают `db/schema.sql` и `db/seed.sql`, а после сценария удаляют эту схему. Скрипты вручную для тестов запускать не требуется.
 
 ```bash
-mvn -q exec:java -Dexec.mainClass=medical.PostgresIntegrationTest -Dexec.classpathScope=test
+mvn test
 ```
 
-Ожидается строка `PASS: схема и данные, границы, оба алгоритма, ошибки, контроль, запуск, перенос и откат транзакции`. Описание входов и результатов — в `tests/test_cases.md`.
+Ожидаемый результат полного прогона — 21 тест, 0 ошибок, 0 падений, 0 пропусков. Без параметров подключения Maven выполняет 8 модульных тестов и помечает 13 интеграционных как пропущенные. Отчёты Surefire сохраняются в `target/surefire-reports/`. Исходные данные и результаты проверок приведены в [протоколе тестирования](../../tests/test_cases.md).
 
 ## Устройство и ограничения
 
